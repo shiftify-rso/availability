@@ -1,0 +1,64 @@
+asyncapi: 3.0.0
+info:
+  title: Shiftify Availability Events
+  version: 1.0.0
+servers:
+  kind:
+    host: kafka-kafka-bootstrap.platform.svc:9092
+    protocol: kafka
+channels:
+  availability:
+    address: availability.availability.v1
+    description: Compacted by key, so the latest record per employee stays and a new consumer can rebuild everyone's availability.
+    servers:
+      - $ref: '#/servers/kind'
+    messages:
+      availabilityChanged:
+        $ref: '#/components/messages/AvailabilityChanged'
+operations:
+  sendAvailabilityChanged:
+    action: send
+    channel:
+      $ref: '#/channels/availability'
+    messages:
+      - $ref: '#/channels/availability/messages/availabilityChanged'
+components:
+  messages:
+    AvailabilityChanged:
+      name: availability.changed
+      description: |
+        Emitted from the availability outbox after an employee's weekly availability changed. Carries the complete week,
+        so consumers replace what they have. Delivery is at least once and in order per employee; deduplicate by
+        event_id and ignore a version that isn't higher than the one you have.
+      contentType: application/json
+      headers:
+        type: object
+        required: [type]
+        properties:
+          type:
+            type: string
+            const: availability.changed
+      payload:
+        schemaFormat: 'application/schema+json;version=draft-2020-12'
+        schema:
+          $ref: './events/availability.changed.v1.schema.json'
+      examples:
+        - name: availabilityChanged
+          headers:
+            type: availability.changed
+          payload:
+            event_id: 6a1f0e8c-3b9d-4c55-9f0a-2e7d4b8c1a90
+            org_id: 0b9f7c1e-5d3a-4e2b-9a41-6c8d2f7e1a35
+            occurred_at: '2026-12-13T19:40:12.004Z'
+            employee_id: 1c90399c-260b-47e8-90e0-b68dadfb2dcf
+            version: 3
+            slots:
+              - {day: monday, start: '08:00', end: '16:00', kind: prefer}
+              - {day: saturday, start: '00:00', end: '24:00', kind: unavailable}
+      bindings:
+        kafka:
+          key:
+            type: string
+            format: uuid
+            description: The employee id (UTF-8).
+          bindingVersion: '0.5.0'

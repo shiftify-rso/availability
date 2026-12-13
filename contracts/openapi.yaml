@@ -1,0 +1,288 @@
+openapi: 3.1.0
+info:
+  title: Shiftify Availability API
+  version: 0.1.0
+  description: |
+    Employees' recurring weekly availability. The organization comes only from the access token's `org_id` claim
+    and the employee from its `employee_id` claim (both uuids); roles come from `realm_access.roles`.
+    Times are local wall-clock "HH:MM"; `end` may be "24:00". Errors are RFC 9457 problem+json; most carry a `code`
+    (see `ErrorCode`) and, when one input is at fault, its name in `field` (e.g. `slots[2].end`).
+servers:
+  - url: /api/availability
+    description: Envoy Gateway
+  - url: http://localhost:8080
+    description: Standalone service
+security:
+  - bearerAuth: []
+paths:
+  /v1/availability/me:
+    get:
+      operationId: getMyAvailability
+      summary: The caller's weekly availability
+      description: Any role, but the token needs `employee_id`. Version 0 with no slots means none was set yet.
+      responses:
+        '200':
+          $ref: '#/components/responses/Availability'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/StorageFailed'}
+        '503': {$ref: '#/components/responses/StorageUnavailable'}
+    put:
+      operationId: replaceMyAvailability
+      summary: Replace the caller's weekly availability
+      description: |
+        Any role, but the token needs `employee_id`. The body is the complete week; slots not in it are removed.
+        The stored week is normalized (sorted; touching slots of the same kind merged). If it changed, the version
+        goes up by one and `availability.changed` is queued in the same transaction; saving the same week again
+        changes nothing. Send the ETag of the week you edited as `If-Match` to fail with 412 instead of overwriting
+        a newer one.
+      parameters:
+        - name: If-Match
+          in: header
+          required: false
+          schema: {type: string}
+          example: '"3"'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AvailabilityRequest'}
+            example:
+              slots:
+                - {day: monday, start: '08:00', end: '16:00', kind: prefer}
+                - {day: saturday, start: '00:00', end: '24:00', kind: unavailable}
+      responses:
+        '200':
+          $ref: '#/components/responses/Availability'
+        '400':
+          description: Invalid body or If-Match.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+              examples:
+                overlap:
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: This slot overlaps another slot on the same day.
+                    field: slots[1]
+                    code: OVERLAPPING_SLOTS
+                time:
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: Times must be HH:MM between 00:00 and 24:00.
+                    field: slots[0].start
+                    code: INVALID_TIME
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '412':
+          description: '`If-Match` names an older version. The response''s ETag and `current_version` give the current one.'
+          headers:
+            ETag:
+              schema: {type: string}
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+              example:
+                type: about:blank
+                title: Precondition Failed
+                status: 412
+                detail: The availability changed since it was read; it is now at version 4.
+                code: STALE_VERSION
+                current_version: 4
+        '500': {$ref: '#/components/responses/StorageFailed'}
+        '503': {$ref: '#/components/responses/StorageUnavailable'}
+  /v1/availability/employees/{employeeId}:
+    get:
+      operationId: getEmployeeAvailability
+      summary: An employee's weekly availability
+      description: |
+        Admins and managers, for employees of their organization. An employee who never set availability (or isn't
+        in the organization) has version 0 and no slots; availability doesn't keep a list of employees.
+      parameters:
+        - name: employeeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          $ref: '#/components/responses/Availability'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          description: The id is not a uuid.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+              example:
+                type: about:blank
+                title: Not Found
+                status: 404
+                detail: The employee id is not a uuid.
+                code: EMPLOYEE_NOT_FOUND
+        '500': {$ref: '#/components/responses/StorageFailed'}
+        '503': {$ref: '#/components/responses/StorageUnavailable'}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    Availability:
+      description: The weekly availability. The ETag is its version.
+      headers:
+        ETag:
+          schema: {type: string}
+          example: '"3"'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Availability'}
+          example:
+            employee_id: 1c90399c-260b-47e8-90e0-b68dadfb2dcf
+            version: 3
+            updated_at: '2026-12-13T19:40:12.004Z'
+            slots:
+              - {day: monday, start: '08:00', end: '16:00', kind: prefer}
+              - {day: saturday, start: '00:00', end: '24:00', kind: unavailable}
+    Unauthorized:
+      description: Bearer token missing or invalid. No `code`.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: about:blank
+            title: Unauthorized
+            status: 401
+            detail: A valid bearer token is required.
+    Forbidden:
+      description: |
+        The role doesn't allow the operation (no `code`), the token has no `org_id` uuid (`ORGANIZATION_REQUIRED`),
+        or, for `/me`, no `employee_id` uuid (`EMPLOYEE_REQUIRED`).
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          examples:
+            role:
+              value:
+                type: about:blank
+                title: Forbidden
+                status: 403
+                detail: Your role does not allow this operation.
+            employee:
+              value:
+                type: about:blank
+                title: Forbidden
+                status: 403
+                detail: Only employees have availability; the access token carries no employee_id.
+                code: EMPLOYEE_REQUIRED
+    StorageFailed:
+      description: The database rejected the operation unexpectedly. No `code`.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: about:blank
+            title: Internal Server Error
+            status: 500
+            detail: The availability storage failed.
+    StorageUnavailable:
+      description: The database can't be reached. Safe to retry. No `code`.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: about:blank
+            title: Service Unavailable
+            status: 503
+            detail: Availability storage is unavailable. Try again shortly.
+  schemas:
+    Slot:
+      type: object
+      required: [day, start, end, kind]
+      properties:
+        day:
+          type: string
+          enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+        start:
+          type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+          description: Inclusive.
+        end:
+          type: string
+          pattern: '^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$'
+          description: Exclusive; after `start`.
+        kind:
+          type: string
+          enum: [unavailable, prefer_not, prefer]
+          description: '`unavailable` is a hard constraint for scheduling; the preferences are soft.'
+    AvailabilityRequest:
+      type: object
+      required: [slots]
+      properties:
+        slots:
+          type: array
+          maxItems: 336
+          description: The complete week. Slots of a day must not overlap.
+          items: {$ref: '#/components/schemas/Slot'}
+    Availability:
+      type: object
+      required: [employee_id, version, slots]
+      properties:
+        employee_id: {type: string, format: uuid}
+        version:
+          type: integer
+          minimum: 0
+          description: Counts saved changes; 0 means none was ever saved.
+        updated_at:
+          type: [string, 'null']
+          format: date-time
+        slots:
+          type: array
+          description: Sorted by day and start; touching slots of the same kind are merged.
+          items: {$ref: '#/components/schemas/Slot'}
+    ErrorCode:
+      type: string
+      description: |
+        - `MALFORMED_REQUEST` (400): the body is not JSON or has a value of the wrong type.
+        - `INVALID_DAY` (400, field `slots[i].day`), `INVALID_KIND` (400, field `slots[i].kind`).
+        - `INVALID_TIME` (400, field `slots[i].start` or `.end`): not HH:MM between 00:00 and 24:00.
+        - `EMPTY_RANGE` (400, field `slots[i].end`): `end` is not after `start`.
+        - `OVERLAPPING_SLOTS` (400, field `slots[i]`): overlaps an earlier slot of the same day.
+        - `TOO_MANY_SLOTS` (400, field `slots`).
+        - `INVALID_IF_MATCH` (400): not an ETag this API returned.
+        - `ORGANIZATION_REQUIRED`, `EMPLOYEE_REQUIRED` (403).
+        - `EMPLOYEE_NOT_FOUND` (404): the path's employee id is not a uuid.
+        - `STALE_VERSION` (412): `If-Match` names an older version; see `current_version`.
+      enum:
+        - MALFORMED_REQUEST
+        - INVALID_DAY
+        - INVALID_KIND
+        - INVALID_TIME
+        - EMPTY_RANGE
+        - OVERLAPPING_SLOTS
+        - TOO_MANY_SLOTS
+        - INVALID_IF_MATCH
+        - ORGANIZATION_REQUIRED
+        - EMPLOYEE_REQUIRED
+        - EMPLOYEE_NOT_FOUND
+        - STALE_VERSION
+    Problem:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type: {type: string, format: uri-reference}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        instance: {type: string, format: uri-reference}
+        field:
+          type: string
+          description: The input at fault, by its name in this API (e.g. `slots[2].end`).
+        code: {$ref: '#/components/schemas/ErrorCode'}
+        current_version:
+          type: integer
+          description: With `STALE_VERSION`, the stored version.
