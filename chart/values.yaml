@@ -1,0 +1,48 @@
+# Defaults; values-dev.yaml (kind, applied by Tilt) and values-prod.yaml (AKS, applied by Argo CD) override them.
+image:
+  repository: ghcr.io/shiftify-rso/availability
+  tag: '' # defaults to the chart's appVersion; prod deploys by digest via Argo CD Image Updater
+  digest: ''
+  pullPolicy: IfNotPresent
+
+replicas: 1
+
+oidc:
+  issuer: '' # the issuer in tokens, i.e. the public realm URL
+  jwkSetUri: http://keycloak-service.platform.svc:8080/auth/realms/shiftify-prod/protocol/openid-connect/certs
+
+route:
+  gateway:
+    name: shiftify
+    namespace: platform
+  jwks:
+    service: keycloak-service
+    namespace: platform
+
+kafka:
+  namespace: platform
+  cluster: kafka
+  topic: availability.availability.v1
+  replicas: 1
+  # Each record is an employee's full weekly availability, keyed by employee id: compaction keeps the latest
+  # per employee, so a new consumer can rebuild every employee's availability from the topic.
+  topicConfig:
+    cleanup.policy: compact
+    min.compaction.lag.ms: '3600000' # 1 hour
+
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {memory: 512Mi}
+
+# Database on the shared server, from infra's charts/service-db (copied: templates/1-3, _service-db.tpl, files/).
+service: availability
+server: services-db
+connections:
+  # All pods together, with Hikari maximum-pool-size 5 per pod (infra README → Service database).
+  owner: 20
+  debezium: 4
+events: true
+outboxRetention: 7 days
+images:
+  curl: curlimages/curl:8.23.0
+  postgres: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie

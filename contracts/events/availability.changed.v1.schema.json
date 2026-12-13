@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "availability.changed v1",
+  "description": "JSON value of an availability.availability.v1 record with the type header availability.changed. The employee's complete weekly availability after the change; it replaces any earlier one.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "org_id", "occurred_at", "employee_id", "version", "slots"],
+  "properties": {
+    "event_id": {"type": "string", "format": "uuid", "description": "Unique per event; consumers deduplicate by it."},
+    "org_id": {"type": "string", "format": "uuid"},
+    "occurred_at": {"type": "string", "format": "date-time", "description": "When availability committed the change (UTC)."},
+    "employee_id": {"type": "string", "format": "uuid"},
+    "version": {"type": "integer", "minimum": 1, "description": "Counts the employee's saved changes. A consumer ignores an event whose version is not above the one it has."},
+    "slots": {
+      "type": "array",
+      "description": "Sorted by day and start; slots of a day don't overlap, and touching slots have different kinds. Empty: no availability set.",
+      "maxItems": 336,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["day", "start", "end", "kind"],
+        "properties": {
+          "day": {"enum": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]},
+          "start": {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$", "description": "Local wall-clock time, inclusive."},
+          "end": {"type": "string", "pattern": "^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$", "description": "Local wall-clock time, exclusive; 24:00 is the end of the day."},
+          "kind": {"enum": ["unavailable", "prefer_not", "prefer"], "description": "unavailable is a hard constraint for scheduling; the preferences are soft."}
+        }
+      }
+    }
+  }
+}
