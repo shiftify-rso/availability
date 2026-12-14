@@ -8,7 +8,7 @@
 | ID | Choice | Why |
 |---|---|---|
 | O-db (weekly availability) | Database `availability` on `services-db` from infra's `charts/service-db`. `employee_availability` (one row per employee: version, updated_at; also the lock for concurrent saves) and `weekly_slots` (day 1–7, start and end as minutes after midnight, kind). RLS on both by `app.org_id` | Minutes make overlap checks and sorting trivial; the per-employee row serializes saves without table locks |
-| O-api (weekly availability) | `GET`/`PUT /v1/availability/me` for the caller (any role whose token has `employee_id`), `GET /v1/availability/employees/{id}` for admins and managers. `PUT` replaces the whole week. ETag = version, optional `If-Match` | The week is edited as a whole in the UI, so one replace is simpler than per-entry edits and needs no partial-update rules. `If-Match` keeps two tabs from overwriting each other (general SPEC §12) |
+| O-api (weekly availability) | `GET`/`PUT /v1/availability/me` for the caller (any role whose token has `employee_id`), `GET /v1/availability/employees/{id}` and `GET /v1/availability/employees?ids=…` (up to 100, for `rules`) for admins and managers. `PUT` replaces the whole week. ETag = version, optional `If-Match` | The week is edited as a whole in the UI, so one replace is simpler than per-entry edits and needs no partial-update rules. `If-Match` keeps two tabs from overwriting each other (general SPEC §12) |
 | O-events (weekly availability) | Topic `availability.availability.v1`, **compacted**, key = employee id. `availability.changed` carries the employee's complete week and its `version` | Full-state events: replicas (`rules`, `autoscheduler`) overwrite instead of applying changes in order, and compaction lets a new replica rebuild everyone from the topic |
 | Times | Local wall-clock "HH:MM", `end` exclusive, "24:00" = end of day. No time zone yet: an organization's time zone is not modeled | Matches how people state availability ("Mondays 8 to 4") |
 
@@ -27,6 +27,7 @@ A week is stored normalized: sorted by day and start, touching slots of the same
 | `GET` | `/v1/availability/me` | admin, manager, employee (token needs `employee_id`) | The caller's week; version 0 and no slots if never set |
 | `PUT` | `/v1/availability/me` | same | Replace the caller's week; optional `If-Match: "<version>"`, 412 `STALE_VERSION` if it's old |
 | `GET` | `/v1/availability/employees/{id}` | admin, manager | An employee's week in the caller's organization |
+| `GET` | `/v1/availability/employees?ids=…` | admin, manager | Up to 100 employees' weeks in one call, in the given order (used by `rules` to validate a schedule) |
 
 ## Events
 | Direction | Event | Schema (Apicurio ID) | Notes |

@@ -44,7 +44,8 @@ class AvailabilitySecurity {
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/v1/availability/me").hasAnyRole("admin", "manager", "employee")
                         .requestMatchers(HttpMethod.PUT, "/v1/availability/me").hasAnyRole("admin", "manager", "employee")
-                        .requestMatchers(HttpMethod.GET, "/v1/availability/employees/*").hasAnyRole("admin", "manager")
+                        .requestMatchers(HttpMethod.GET, "/v1/availability/employees", "/v1/availability/employees/*")
+                        .hasAnyRole("admin", "manager")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(resource -> resource
                         .authenticationEntryPoint((request, response, error) -> {
