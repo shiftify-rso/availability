@@ -95,6 +95,60 @@ paths:
                 current_version: 4
         '500': {$ref: '#/components/responses/StorageFailed'}
         '503': {$ref: '#/components/responses/StorageUnavailable'}
+  /v1/availability/employees:
+    get:
+      operationId: getEmployeesAvailability
+      summary: Several employees' weekly availability in one call
+      description: |
+        Admins and managers, for employees of their organization; used by `rules` to validate a schedule with one
+        call. One entry per distinct id, in the order given; an employee without availability (or outside the
+        organization) has version 0 and no slots.
+      parameters:
+        - name: ids
+          in: query
+          required: true
+          description: 1 to 100 comma-separated employee uuids.
+          schema: {type: string}
+          example: 0b9f7c1e-5d3a-4e2b-9a41-6c8d2f7e1a35,7d1e2f3a-4b5c-4d6e-8f9a-0b1c2d3e4f5a
+      responses:
+        '200':
+          description: The weekly availability of each requested employee.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [employees]
+                properties:
+                  employees:
+                    type: array
+                    items: {$ref: '#/components/schemas/Availability'}
+              example:
+                employees:
+                  - employee_id: 0b9f7c1e-5d3a-4e2b-9a41-6c8d2f7e1a35
+                    version: 2
+                    updated_at: '2026-12-14T09:30:00Z'
+                    slots:
+                      - {day: monday, start: '08:00', end: '12:00', kind: unavailable}
+                  - employee_id: 7d1e2f3a-4b5c-4d6e-8f9a-0b1c2d3e4f5a
+                    version: 0
+                    updated_at: null
+                    slots: []
+        '400':
+          description: '`ids` is missing, holds a non-uuid, or has more than 100 ids.'
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+              example:
+                type: about:blank
+                title: Bad Request
+                status: 400
+                detail: ids must be comma-separated uuids.
+                code: INVALID_EMPLOYEE_IDS
+                field: ids
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/StorageFailed'}
+        '503': {$ref: '#/components/responses/StorageUnavailable'}
   /v1/availability/employees/{employeeId}:
     get:
       operationId: getEmployeeAvailability
@@ -254,6 +308,7 @@ components:
         - `OVERLAPPING_SLOTS` (400, field `slots[i]`): overlaps an earlier slot of the same day.
         - `TOO_MANY_SLOTS` (400, field `slots`).
         - `INVALID_IF_MATCH` (400): not an ETag this API returned.
+        - `INVALID_EMPLOYEE_IDS` (400, field `ids`): not 1 to 100 comma-separated uuids.
         - `ORGANIZATION_REQUIRED`, `EMPLOYEE_REQUIRED` (403).
         - `EMPLOYEE_NOT_FOUND` (404): the path's employee id is not a uuid.
         - `STALE_VERSION` (412): `If-Match` names an older version; see `current_version`.
@@ -266,6 +321,7 @@ components:
         - OVERLAPPING_SLOTS
         - TOO_MANY_SLOTS
         - INVALID_IF_MATCH
+        - INVALID_EMPLOYEE_IDS
         - ORGANIZATION_REQUIRED
         - EMPLOYEE_REQUIRED
         - EMPLOYEE_NOT_FOUND

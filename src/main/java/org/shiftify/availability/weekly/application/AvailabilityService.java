@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -25,6 +26,11 @@ public class AvailabilityService {
     @Transactional(readOnly = true)
     public EmployeeAvailability get(UUID orgId, UUID employeeId) {
         return store.find(orgId, employeeId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<EmployeeAvailability> getAll(UUID orgId, List<UUID> employeeIds) {
+        return store.findAll(orgId, employeeIds);
     }
 
     /**

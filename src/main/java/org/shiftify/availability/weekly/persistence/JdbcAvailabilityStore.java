@@ -11,6 +11,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -28,6 +32,37 @@ class JdbcAvailabilityStore implements AvailabilityStore {
     public EmployeeAvailability find(UUID orgId, UUID employeeId) {
         tenant.use(orgId);
         return read(employeeId, "").orElseGet(() -> EmployeeAvailability.none(employeeId));
+    }
+
+    @Override
+    public List<EmployeeAvailability> findAll(UUID orgId, List<UUID> employeeIds) {
+        tenant.use(orgId);
+        var ids = employeeIds.toArray(UUID[]::new);
+        var headers = new HashMap<UUID, Header>();
+        jdbc.sql("SELECT employee_id, version, updated_at FROM employee_availability WHERE employee_id = ANY(:ids)")
+                .param("ids", ids)
+                .query((row, number) -> headers.put(row.getObject("employee_id", UUID.class),
+                        new Header(row.getInt("version"), row.getTimestamp("updated_at"))))
+                .list();
+        var slots = new HashMap<UUID, List<Slot>>();
+        jdbc.sql("""
+                        SELECT employee_id, day_of_week, start_minute, end_minute, kind FROM weekly_slots
+                        WHERE employee_id = ANY(:ids) ORDER BY employee_id, day_of_week, start_minute
+                        """)
+                .param("ids", ids)
+                .query((row, number) -> slots.computeIfAbsent(row.getObject("employee_id", UUID.class), id -> new ArrayList<>())
+                        .add(new Slot(Weekday.values()[row.getInt("day_of_week") - 1], row.getInt("start_minute"),
+                                row.getInt("end_minute"), AvailabilityKind.parse(row.getString("kind")))))
+                .list();
+        return employeeIds.stream().map(id -> {
+            var header = headers.get(id);
+            if (header == null) {
+                return EmployeeAvailability.none(id);
+            }
+            var updatedAt = header.updatedAt();
+            return new EmployeeAvailability(id, new WeeklyAvailability(slots.getOrDefault(id, List.of())),
+                    header.version(), updatedAt == null ? null : updatedAt.toInstant());
+        }).toList();
     }
 
     @Override
